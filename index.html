@@ -47,6 +47,8 @@ img.th{max-height:200px}
   <p>按下後會錄 3 秒的測試動畫，錄完會自動播放。過程中請<b>不要切換到別的 App</b>。</p>
   <div class="row"><button id="b2">開始錄影測試</button></div>
   <div class="note" id="r2"></div>
+  <div id="cvbox" class="row"></div>
+  <div id="d2" class="note hide" style="white-space:pre-wrap;color:#222;margin-top:8px"></div>
   <video id="v2" class="hide" controls playsinline></video>
   <div class="row hide" id="a2"><span>有看到畫面、也有聲音嗎？</span>
     <button class="sec" data-yes>有</button><button class="sec" data-no>沒有</button></div>
@@ -111,33 +113,59 @@ $('b1').onclick=()=>{try{const ac=ctx();beep(ac,ac.destination,ac.currentTime+.0
 yesno(1,'沒聽到，請檢查音量和靜音開關');
 
 /* 2 recording */
+const TYPES=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+function pickType(){return TYPES.find(t=>MediaRecorder.isTypeSupported(t))||''}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function runRec(cfg){
+  const cv=document.createElement('canvas');cv.width=360;cv.height=640;
+  if(cfg.attach){cv.style.cssText='width:90px;height:160px;border-radius:8px;margin:6px 6px 0 0';$('cvbox').appendChild(cv)}
+  const g=cv.getContext('2d');
+  const stream=cv.captureStream(30);
+  if(cfg.audio){const ac=ctx(),dest=ac.createMediaStreamDestination();beep(ac,dest,ac.currentTime+.1);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t))}
+  const mt=cfg.mime==='auto'?pickType():(cfg.mime||'');
+  const opts={};if(mt)opts.mimeType=mt;if(cfg.bps)opts.videoBitsPerSecond=6e6;
+  const rec=new MediaRecorder(stream,opts);const chunks=[];
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  const done=new Promise(r=>rec.onstop=r);
+  if(cfg.slice)rec.start(cfg.slice);else rec.start();
+  const t0=performance.now();let run=true;
+  (function draw(){const t=(performance.now()-t0)/1000;
+    g.fillStyle='#1b1f3b';g.fillRect(0,0,360,640);
+    g.fillStyle='#ffd166';g.beginPath();g.arc(180+Math.sin(t*3)*100,320+Math.cos(t*2)*150,50,0,7);g.fill();
+    g.fillStyle='#fff';g.font='bold 34px sans-serif';g.textAlign='center';g.fillText('測試中 '+t.toFixed(1)+'s',180,80);
+    if(run)requestAnimationFrame(draw)})();
+  await sleep(cfg.ms||3000);run=false;rec.stop();await done;
+  const blob=new Blob(chunks,{type:rec.mimeType||mt||'video/mp4'});
+  if(cv.parentNode)cv.parentNode.removeChild(cv);
+  return {blob,mime:rec.mimeType||mt||'(預設)'};
+}
+async function diagnose(){
+  const out=$('d2');out.classList.remove('hide');out.textContent='診斷中，請稍等約 12 秒，不要切換 App…\n';
+  const cfgs=[
+    ['無聲音／預設格式／畫布在畫面上',{attach:1,audio:0,mime:'',slice:0,ms:2000}],
+    ['無聲音／mp4／畫布在畫面上',{attach:1,audio:0,mime:'video/mp4',slice:0,ms:2000}],
+    ['有聲音／預設格式／畫布在畫面上',{attach:1,audio:1,mime:'',slice:0,ms:2000}],
+    ['有聲音／自動格式／分段500／畫布在畫面上',{attach:1,audio:1,mime:'auto',slice:500,bps:1,ms:2000}],
+    ['無聲音／預設格式／畫布不在畫面上',{attach:0,audio:0,mime:'',slice:0,ms:2000}],
+  ];
+  for(const [name,cfg] of cfgs){
+    try{const r=await runRec(cfg);out.textContent+=(r.blob.size?'✅ ':'❌ ')+name+'：'+Math.round(r.blob.size/1024)+' KB（'+r.mime+'）\n'}
+    catch(e){out.textContent+='❌ '+name+'：出錯 '+(e&&e.message||e)+'\n'}
+  }
+  out.textContent+='\n診斷完成。請把這一整頁截圖傳給發。';
+}
 $('b2').onclick=async()=>{
   const btn=$('b2'),out=$('r2'),vid=$('v2');
-  vid.classList.add('hide');$('a2').classList.add('hide');
+  vid.classList.add('hide');$('a2').classList.add('hide');$('d2').classList.add('hide');
   if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){mark(2,false,'這個瀏覽器不支援錄影，當天要改用螢幕錄影');out.textContent='不支援錄影功能。';return}
   btn.disabled=true;out.textContent='錄影中…（3 秒）';
   try{
-    const cv=document.createElement('canvas');cv.width=360;cv.height=640;const g=cv.getContext('2d');
-    const ac=ctx(),dest=ac.createMediaStreamDestination();beep(ac,dest,ac.currentTime+.1);
-    const stream=cv.captureStream(30);dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-    const types=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
-    const mt=types.find(t=>MediaRecorder.isTypeSupported(t))||'';
-    const rec=new MediaRecorder(stream,mt?{mimeType:mt}:undefined);const chunks=[];
-    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    const done=new Promise(r=>rec.onstop=r);
-    rec.start(250);const t0=performance.now();
-    (function draw(){const t=(performance.now()-t0)/1000;
-      g.fillStyle='#1b1f3b';g.fillRect(0,0,360,640);
-      g.fillStyle='#ffd166';g.beginPath();g.arc(180+Math.sin(t*3)*100,320+Math.cos(t*2)*150,50,0,7);g.fill();
-      g.fillStyle='#fff';g.font='bold 34px sans-serif';g.textAlign='center';g.fillText('測試中 '+t.toFixed(1)+'s',180,80);
-      if(t<3)requestAnimationFrame(draw)})();
-    await new Promise(r=>setTimeout(r,3000));rec.stop();await done;
-    const blob=new Blob(chunks,{type:rec.mimeType||mt||'video/mp4'});
-    if(!blob.size){mark(2,false,'錄出來是空的');out.textContent='錄影失敗：沒有產生影片。';btn.disabled=false;return}
-    vid.src=URL.createObjectURL(blob);vid.classList.remove('hide');$('a2').classList.remove('hide');
-    out.textContent='錄好了（格式：'+(rec.mimeType||mt)+'，約 '+Math.round(blob.size/1024)+' KB）。請按播放看看。';
+    const r=await runRec({attach:1,audio:1,mime:'auto',slice:500,bps:1,ms:3000});
+    if(!r.blob.size){out.textContent='錄影失敗：錄出來是空的，開始自動診斷…';mark(2,false,'錄出來是空的');await diagnose();btn.disabled=false;return}
+    vid.src=URL.createObjectURL(r.blob);vid.classList.remove('hide');$('a2').classList.remove('hide');
+    out.textContent='錄好了（格式：'+r.mime+'，約 '+Math.round(r.blob.size/1024)+' KB）。請按播放看看。';
     vid.play().catch(()=>{});
-  }catch(e){mark(2,false,'錄影出錯：'+(e&&e.message||e));out.textContent='錄影出錯：'+(e&&e.message||e)}
+  }catch(e){mark(2,false,'錄影出錯：'+(e&&e.message||e));out.textContent='錄影出錯：'+(e&&e.message||e);await diagnose()}
   btn.disabled=false;
 };
 yesno(2,'錄出來沒畫面或沒聲音');
